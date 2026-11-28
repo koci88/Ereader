@@ -340,7 +340,7 @@ document.addEventListener('click',e=>{
 addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#confirm').classList.contains('on'))closeAsk()});
 
 /* ---------- Reader ---------- */
-const R={b:null,pdf:null,page:1,spreadPref:true,theme:0,tok:0,ratio:1.414,full:1.414,crop:null,trim:true,fit:'width'};
+const R={b:null,pdf:null,page:1,spreadPref:true,theme:0,tok:0,ratio:1.414,full:1.414,crop:null,trim:true,fit:'width',bb:new Map()};
 const themes=[['Papier',''],['Sepia','sepia'],['Nacht','night']];
 const stage=$('#stage'),reader=$('#reader'),bookEl=$('#book');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -357,31 +357,58 @@ function layout(){
   const sp=R.spreadPref&&sw>=840&&sw>=sh*.85;
   const wide=!sp&&R.fit==='width',p2=wide?0:pad;
   const W=sw-p2*2,H=sh-p2*2,r=(R.trim&&R.crop)?R.crop.r:R.full;
-  const cw=Math.floor(wide?W:Math.min(sp?W/2:W,H/r)),ch=Math.floor(cw*r);
-  stage.classList.toggle('scroll',wide&&ch>sh+2);
-  geo={cw,ch,sp,dpr:Math.min(devicePixelRatio||1,2.5)};
-  bookEl.style.width=(sp?2*cw:cw)+'px';bookEl.style.height=ch+'px';
+  const cw=Math.floor(sp?Math.min(W/2,H/r):W),ch=Math.floor(sp?cw*r:H);
+  geo={cw,ch,sp,wide,W:Math.floor(W),H:Math.floor(H),dpr:Math.min(devicePixelRatio||1,2.5)};
+  bookEl.style.width=(sp?2*cw:geo.W)+'px';bookEl.style.height=ch+'px';
   cache=new Map();
+}
+/* Inhaltsbereich einer einzelnen Seite (für Folien, Bilder, Querformat) */
+async function pageBox(p,n){
+  if(R.bb.has(n))return R.bb.get(n);
+  let r={x0:0,y0:0,x1:1,y1:1};
+  try{const v=p.getViewport({scale:1}),vp=p.getViewport({scale:180/v.width});const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);
+    const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await p.render({canvasContext:x,viewport:vp,annotationMode:pdfjsLib.AnnotationMode.ENABLE}).promise;
+    const d=x.getImageData(0,0,c.width,c.height).data,W=c.width,H=c.height;let a=W,b=H,e=-1,f=-1;
+    for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){const o=(yy*W+xx)*4;if(d[o]+d[o+1]+d[o+2]<690){if(xx<a)a=xx;if(xx>e)e=xx;if(yy<b)b=yy;if(yy>f)f=yy}}
+    if(e>=0)r={x0:a/W,y0:b/H,x1:(e+1)/W,y1:(f+1)/H}}catch(e){}
+  R.bb.set(n,r);return r;
+}
+/* Ausschnitt: Buch-Ränder nur abschneiden, wenn der ganze Inhalt der Seite darin liegt – sonst Seite 1:1 */
+async function cropFor(p,n){
+  const v=p.getViewport({scale:1}),full={x0:0,y0:0,x1:1,y1:1};
+  if(!R.trim||!R.crop||n<2)return full;
+  if(Math.abs(v.height/v.width-R.full)>.04)return full;
+  const b=await pageBox(p,n),k=R.crop,t=.012;
+  return(b.x0>=k.x0-t&&b.y0>=k.y0-t&&b.x1<=k.x1+t&&b.y1<=k.y1+t)?k:full;
 }
 function pageCanvas(n){
   if(!R.pdf||n<1||n>R.pdf.numPages)return Promise.resolve(null);
   if(cache.has(n))return cache.get(n);
   const g=geo,pdf=R.pdf;
-  const pr=(async()=>{const p=await pdf.getPage(n);const v=p.getViewport({scale:1});const k=(R.trim&&R.crop&&n>1)?R.crop:{x0:0,y0:0,x1:1,y1:1};const bw=v.width*(k.x1-k.x0),bh=v.height*(k.y1-k.y0);const s=Math.min(g.cw/bw,g.ch/bh)*g.dpr;const vp=p.getViewport({scale:s});
-    const c=document.createElement('canvas');c.width=Math.round(g.cw*g.dpr);c.height=Math.round(g.ch*g.dpr);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
-    await p.render({canvasContext:x,viewport:vp,transform:[1,0,0,1,Math.round((c.width-bw*s)/2-k.x0*v.width*s),Math.round((c.height-bh*s)/2-k.y0*v.height*s)]}).promise;return c})();
+  const pr=(async()=>{const p=await pdf.getPage(n);const v=p.getViewport({scale:1});const k=await cropFor(p,n);
+    const bw=v.width*(k.x1-k.x0),bh=v.height*(k.y1-k.y0);let w,h,s;
+    if(g.sp){w=g.cw;h=g.ch;s=Math.min(w/bw,h/bh)}
+    else{const r=bh/bw;w=g.wide?g.W:Math.min(g.W,g.H/r);h=w*r;w=Math.floor(w);h=Math.floor(h);s=w/bw}
+    s*=g.dpr;const vp=p.getViewport({scale:s});
+    const c=document.createElement('canvas');c.width=Math.round(w*g.dpr);c.height=Math.round(h*g.dpr);c._w=w;c._h=h;
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+    await p.render({canvasContext:x,viewport:vp,annotationMode:pdfjsLib.AnnotationMode.ENABLE,transform:[1,0,0,1,Math.round((c.width-bw*s)/2-k.x0*v.width*s),Math.round((c.height-bh*s)/2-k.y0*v.height*s)]}).promise;return c})();
   cache.set(n,pr);pr.catch(()=>cache.delete(n));return pr;
 }
-function cell(c,x,cls){const d=document.createElement('div');d.className='cell '+(cls||'');d.style.left=x+'px';d.style.width=geo.cw+'px';d.style.height=geo.ch+'px';
+/* Zelle: im Doppelseiten-Modus fixe Grösse, sonst Grösse der jeweiligen Seite, horizontal zentriert */
+function cell(c,x,cls,dims){const d=document.createElement('div');d.className='cell '+(cls||'');
+  const w=geo.sp?geo.cw:(dims?dims[0]:c?c._w:geo.W),h=geo.sp?geo.ch:(dims?dims[1]:c?c._h:geo.H);
+  d.style.left=(geo.sp?x:Math.round((geo.W-w)/2))+'px';d.style.width=w+'px';d.style.height=h+'px';d._w=w;d._h=h;
   if(c){const k=document.createElement('canvas');k.width=c.width;k.height=c.height;k.getContext('2d').drawImage(c,0,0);d.appendChild(k)}else if(!/paper/.test(cls||''))d.classList.add('blank');return d}
+function fitBook(els){if(geo.sp)return;const h=Math.max(...els.map(e=>e._h||0),1);bookEl.style.height=h+'px';stage.classList.toggle('scroll',h>stage.clientHeight+2)}
 const sOf=p=>p-(p%2);
 function visible(){const n=R.pdf.numPages;if(!geo.sp)return[R.page];const s=sOf(R.page);return[s,s+1].filter(x=>x>=1&&x<=n)}
 
 async function show(){
   const tok=++R.tok;
   if(geo.sp){const s=sOf(R.page);const[a,b]=await Promise.all([pageCanvas(s),pageCanvas(s+1)]);if(tok!==R.tok)return;
-    bookEl.replaceChildren(cell(a,0,'pl'),cell(b,geo.cw,'pr'))}
-  else{const a=await pageCanvas(R.page);if(tok!==R.tok)return;bookEl.replaceChildren(cell(a,0))}
+    stage.classList.remove('scroll');bookEl.replaceChildren(cell(a,0,'pl'),cell(b,geo.cw,'pr'))}
+  else{const a=await pageCanvas(R.page);if(tok!==R.tok)return;const e=cell(a,0);fitBook([e]);bookEl.replaceChildren(e)}
   $('#load').style.display='none';ui();save();prefetch();
 }
 function prefetch(){const p=R.page;(geo.sp?[sOf(p)+2,sOf(p)+3,sOf(p)-1,sOf(p)-2]:[p+1,p-1,p+2]).forEach(pageCanvas)}
@@ -399,12 +426,15 @@ async function prepFlip(dir){
   const tok=++R.tok;
   const cs=await Promise.all([...u,f,b].map(pageCanvas));if(tok!==R.tok)return null;
   const under=geo.sp?[cell(cs[0],0,'pl'),cell(cs[1],geo.cw,'pr')]:[cell(cs[0],0)];
+  const fc=cs[cs.length-2];
+  const fr=cell(fc,0,'face front '+fcls),bk=cell(cs[cs.length-1],0,'face back '+bcls,geo.sp?null:[fr._w,fr._h]);
   const leaf=document.createElement('div');leaf.className='leaf';
-  leaf.style.left=(side==='R'?geo.cw:0)+'px';leaf.style.width=geo.cw+'px';leaf.style.height=geo.ch+'px';
+  const lw=fr._w,lh=fr._h;
+  leaf.style.left=(geo.sp?(side==='R'?geo.cw:0):Math.round((geo.W-lw)/2))+'px';leaf.style.width=lw+'px';leaf.style.height=lh+'px';
+  fr.style.left=bk.style.left='0px';
   leaf.style.transformOrigin=side==='L'?'right center':'left center';
-  const fr=cell(cs[cs.length-2],0,'face front '+fcls),bk=cell(cs[cs.length-1],0,'face back '+bcls);
   fr.style.setProperty('--dir',side==='L'?'90deg':'270deg');bk.style.setProperty('--dir',side==='L'?'270deg':'90deg');
-  leaf.append(fr,bk);bookEl.replaceChildren(...under,leaf);
+  leaf.append(fr,bk);fitBook([...under,fr]);bookEl.replaceChildren(...under,leaf);
   const F={leaf,a0,a1,target,dir,t:0,set(t){this.t=t;leaf.style.transform=`rotateY(${a0+(a1-a0)*t}deg)`;leaf.style.setProperty('--s',Math.sin(Math.PI*t).toFixed(3))}};
   F.set(0);return F;
 }
@@ -437,7 +467,7 @@ function tap(e){if($('#marks').classList.contains('on')){$('#marks').classList.r
 async function findCrop(pdf,v0){
   try{const n=pdf.numPages,list=[...new Set([2,3,4,Math.ceil(n/2)])].filter(x=>x>1&&x<=n);if(!list.length)return null;
     let x0=1,y0=1,x1=0,y1=0;
-    for(const i of list){const p=await pdf.getPage(i);const v=p.getViewport({scale:1});const vp=p.getViewport({scale:360/v.width});
+    for(const i of list){const p=await pdf.getPage(i);const v=p.getViewport({scale:1});if(Math.abs(v.height/v.width-v0.height/v0.width)>.04)continue;const vp=p.getViewport({scale:360/v.width});
       const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
       await p.render({canvasContext:x,viewport:vp}).promise;const d=x.getImageData(0,0,c.width,c.height).data,W=c.width,H=c.height;
       let a=W,b=H,e=-1,f=-1;for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){const o=(yy*W+xx)*4;if(d[o]+d[o+1]+d[o+2]<690){if(xx<a)a=xx;if(xx>e)e=xx;if(yy<b)b=yy;if(yy>f)f=yy}}
@@ -457,7 +487,7 @@ async function openBook(id){
   reader.classList.add('on');document.body.style.overflow='hidden';
   applyTheme();$('#spreadBtn').setAttribute('aria-pressed',R.spreadPref);$('#trimBtn').setAttribute('aria-pressed',R.trim);$('#fitBtn').setAttribute('aria-pressed',R.fit==='width');$('#marks').classList.remove('on');
   try{if(R.pdf)R.pdf.destroy();R.pdf=await pdfjsLib.getDocument(docOpts(buf)).promise;
-    const v=(await R.pdf.getPage(Math.min(2,R.pdf.numPages))).getViewport({scale:1});R.full=v.height/v.width;R.crop=await findCrop(R.pdf,v)}
+    const v=(await R.pdf.getPage(Math.min(2,R.pdf.numPages))).getViewport({scale:1});R.full=v.height/v.width;R.bb=new Map();R.crop=await findCrop(R.pdf,v)}
   catch(e){toast('Buch konnte nicht geöffnet werden');closeReader();return}
   R.b=b;R.page=Math.min(Math.max(1,b.page||1),R.pdf.numPages);$('#slider').max=R.pdf.numPages;
   layout();await show();showUI(true);
