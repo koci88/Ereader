@@ -81,7 +81,8 @@ button,select,input{font:inherit;color:inherit}
 #reader{position:fixed;inset:0;background:#1a1613;color:#efe7df;z-index:50;display:none;overflow:hidden}
 #reader.on{display:block}
 #stage{position:absolute;inset:0;display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
-#book{position:relative;perspective:2600px}
+#book{position:relative;perspective:2600px;flex:none}
+#stage.scroll{place-items:start center;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain}
 .cell{position:absolute;top:0;overflow:hidden}
 .cell canvas{display:block;width:100%;height:100%}
 .cell:not(.blank){background:#fff;box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -166,6 +167,7 @@ button,select,input{font:inherit;color:inherit}
     <button class="ib" id="close" aria-label="Zurück zum Regal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div class="rt" id="rtitle"></div>
     <button class="ib hide-s" id="spreadBtn" aria-pressed="true" title="Doppelseite">Doppelseite</button>
+    <button class="ib" id="fitBtn" aria-pressed="true" title="Seite auf ganze Breite ziehen">Breite füllen</button>
     <button class="ib" id="trimBtn" aria-pressed="true" title="Weisse Ränder abschneiden">Ränder weg</button>
     <button class="ib" id="themeBtn" title="Papierfarbe wechseln">Papier</button>
     <button class="ib" id="markBtn" aria-pressed="false" aria-label="Lesezeichen setzen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
@@ -303,13 +305,13 @@ document.addEventListener('click',async e=>{
 });
 
 /* ---------- Reader ---------- */
-const R={b:null,pdf:null,page:1,spreadPref:true,theme:0,tok:0,ratio:1.414,full:1.414,crop:null,trim:true};
+const R={b:null,pdf:null,page:1,spreadPref:true,theme:0,tok:0,ratio:1.414,full:1.414,crop:null,trim:true,fit:'width'};
 const themes=[['Papier',''],['Sepia','sepia'],['Nacht','night']];
 const stage=$('#stage'),reader=$('#reader'),bookEl=$('#book');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let geo=null,cache=new Map(),anim=false,uiT;
-try{const s=JSON.parse(localStorage.getItem('ereader-prefs')||'{}');if(typeof s.spread==='boolean')R.spreadPref=s.spread;if(s.theme>=0)R.theme=s.theme%3;if(typeof s.trim==='boolean')R.trim=s.trim}catch(e){}
-const savePrefs=()=>{try{localStorage.setItem('ereader-prefs',JSON.stringify({spread:R.spreadPref,theme:R.theme,trim:R.trim}))}catch(e){}};
+try{const s=JSON.parse(localStorage.getItem('ereader-prefs')||'{}');if(typeof s.spread==='boolean')R.spreadPref=s.spread;if(s.theme>=0)R.theme=s.theme%3;if(typeof s.trim==='boolean')R.trim=s.trim;if(s.fit)R.fit=s.fit}catch(e){}
+const savePrefs=()=>{try{localStorage.setItem('ereader-prefs',JSON.stringify({spread:R.spreadPref,theme:R.theme,trim:R.trim,fit:R.fit}))}catch(e){}};
 function applyTheme(){reader.classList.remove('sepia','night');const t=themes[R.theme];if(t[1])reader.classList.add(t[1]);$('#themeBtn').textContent=t[0]}
 function enterFs(){try{const el=document.documentElement,f=el.requestFullscreen||el.webkitRequestFullscreen;if(f&&!document.fullscreenElement){const p=f.call(el);if(p&&p.catch)p.catch(()=>{})}}catch(e){}}
 function exitFs(){try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}catch(e){}}
@@ -318,8 +320,10 @@ function showUI(auto){reader.classList.remove('ui-off');clearTimeout(uiT);if(aut
 function layout(){
   const sw=stage.clientWidth,sh=stage.clientHeight,pad=sw<900?6:20;
   const sp=R.spreadPref&&sw>=840&&sw>=sh*.85;
-  const W=sw-pad*2,H=sh-pad*2,r=(R.trim&&R.crop)?R.crop.r:R.full;
-  const cw=Math.floor(Math.min(sp?W/2:W,H/r)),ch=Math.floor(cw*r);
+  const wide=!sp&&R.fit==='width',p2=wide?0:pad;
+  const W=sw-p2*2,H=sh-p2*2,r=(R.trim&&R.crop)?R.crop.r:R.full;
+  const cw=Math.floor(wide?W:Math.min(sp?W/2:W,H/r)),ch=Math.floor(cw*r);
+  stage.classList.toggle('scroll',wide&&ch>sh+2);
   geo={cw,ch,sp,dpr:Math.min(devicePixelRatio||1,2.5)};
   bookEl.style.width=(sp?2*cw:cw)+'px';bookEl.style.height=ch+'px';
   cache=new Map();
@@ -374,7 +378,7 @@ function animate(F,to,done){
   const step=now=>{const k=dur?Math.min(1,(now-st)/dur):1;F.set(from+(to-from)*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(step);else{anim=false;done()}};
   requestAnimationFrame(step);
 }
-function finish(F,ok){animate(F,ok?1:0,()=>{if(ok)R.page=F.target;show()})}
+function finish(F,ok){animate(F,ok?1:0,()=>{if(ok){R.page=F.target;stage.scrollTop=0}show()})}
 async function flip(dir){if(anim||!R.pdf)return;anim=true;const F=await prepFlip(dir);anim=false;if(!F){show();return}finish(F,true)}
 
 /* Finger / Maus: Seite greifen und umblättern */
@@ -416,7 +420,7 @@ async function openBook(id){
   fileCache.set(id,buf);
   bookEl.replaceChildren();$('#load').style.display='';$('#rtitle').textContent=b.title;
   reader.classList.add('on');document.body.style.overflow='hidden';
-  applyTheme();$('#spreadBtn').setAttribute('aria-pressed',R.spreadPref);$('#trimBtn').setAttribute('aria-pressed',R.trim);$('#marks').classList.remove('on');
+  applyTheme();$('#spreadBtn').setAttribute('aria-pressed',R.spreadPref);$('#trimBtn').setAttribute('aria-pressed',R.trim);$('#fitBtn').setAttribute('aria-pressed',R.fit==='width');$('#marks').classList.remove('on');
   try{if(R.pdf)R.pdf.destroy();R.pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
     const v=(await R.pdf.getPage(Math.min(2,R.pdf.numPages))).getViewport({scale:1});R.full=v.height/v.width;R.crop=await findCrop(R.pdf,v)}
   catch(e){toast('Buch konnte nicht geöffnet werden');closeReader();return}
@@ -433,10 +437,11 @@ function ui(){
   $('#markBtn').setAttribute('aria-pressed',R.b.marks.some(m=>l.includes(m)));
 }
 function save(){const b=R.b,l=visible();b.page=l[0];b.max=Math.max(b.max,l[l.length-1]);b.last=Date.now();put('meta',b)}
-function goto(p){R.page=Math.min(Math.max(1,p),R.pdf.numPages);show()}
+function goto(p){R.page=Math.min(Math.max(1,p),R.pdf.numPages);stage.scrollTop=0;show()}
 $('#next').onclick=()=>flip(1);$('#prev').onclick=()=>flip(-1);$('#close').onclick=closeReader;
 $('#slider').addEventListener('input',e=>{$('#pc').textContent=`S. ${e.target.value} von ${R.pdf.numPages}`});
 $('#slider').addEventListener('change',e=>goto(+e.target.value));
+$('#fitBtn').onclick=e=>{R.fit=R.fit==='width'?'page':'width';e.currentTarget.setAttribute('aria-pressed',R.fit==='width');savePrefs();stage.scrollTop=0;layout();show()};
 $('#trimBtn').onclick=e=>{R.trim=!R.trim;e.currentTarget.setAttribute('aria-pressed',R.trim);savePrefs();if(!R.crop&&R.trim)toast('Dieses PDF hat kaum Ränder');layout();show()};
 $('#themeBtn').onclick=()=>{R.theme=(R.theme+1)%3;applyTheme();savePrefs()};
 $('#spreadBtn').onclick=e=>{R.spreadPref=!R.spreadPref;e.currentTarget.setAttribute('aria-pressed',R.spreadPref);savePrefs();layout();show()};
