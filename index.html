@@ -225,9 +225,9 @@ const hasPdf=()=>{if(window.pdfjsLib)return true;toast('PDF-Bibliothek konnte ni
 const status=b=>b.max>=b.pages?'done':b.max>0?'reading':'new';
 const pct=b=>status(b)==='done'?100:Math.round((b.page/b.pages)*100);
 
-/* PDF.js-Optionen: Originalschriften des PDFs verwenden, fehlende Standardschriften und Zeichentabellen nachladen statt Systemschriften des Handys */
+/* PDF.js-Optionen: eingebettete Schriften des PDFs; für nicht eingebettete Schriften Systemschrift, Standardschriften und Zeichentabellen als Reserve */
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
-const docOpts=buf=>({data:new Uint8Array(buf.slice(0)),standardFontDataUrl:PDFJS+'standard_fonts/',cMapUrl:PDFJS+'cmaps/',cMapPacked:true,useSystemFonts:false,disableFontFace:false,fontExtraProperties:true});
+const docOpts=buf=>({data:new Uint8Array(buf.slice(0)),standardFontDataUrl:PDFJS+'standard_fonts/',cMapUrl:PDFJS+'cmaps/',cMapPacked:true});
 /* ---------- Hochladen ---------- */
 async function renderCover(pdf){const p=await pdf.getPage(1);const v=p.getViewport({scale:1});const vp=p.getViewport({scale:320/v.width});const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await p.render({canvasContext:x,viewport:vp}).promise;return c.toDataURL('image/jpeg',.82)}
 async function addFiles(list){
