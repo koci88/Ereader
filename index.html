@@ -208,6 +208,9 @@ const hasPdf=()=>{if(window.pdfjsLib)return true;toast('PDF-Bibliothek konnte ni
 const status=b=>b.max>=b.pages?'done':b.max>0?'reading':'new';
 const pct=b=>status(b)==='done'?100:Math.round((b.page/b.pages)*100);
 
+/* PDF.js-Optionen: Originalschriften des PDFs verwenden, fehlende Standardschriften und Zeichentabellen nachladen statt Systemschriften des Handys */
+const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const docOpts=buf=>({data:new Uint8Array(buf.slice(0)),standardFontDataUrl:PDFJS+'standard_fonts/',cMapUrl:PDFJS+'cmaps/',cMapPacked:true,useSystemFonts:false,disableFontFace:false,fontExtraProperties:true});
 /* ---------- Hochladen ---------- */
 async function renderCover(pdf){const p=await pdf.getPage(1);const v=p.getViewport({scale:1});const vp=p.getViewport({scale:320/v.width});const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await p.render({canvasContext:x,viewport:vp}).promise;return c.toDataURL('image/jpeg',.82)}
 async function addFiles(list){
@@ -219,7 +222,7 @@ async function addFiles(list){
     toast(`„${f.name}“ wird eingeräumt …`,60000);
     try{
       const buf=await f.arrayBuffer();
-      const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+      const pdf=await pdfjsLib.getDocument(docOpts(buf)).promise;
       let title=f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ').trim(),author='';
       try{const m=await pdf.getMetadata();const t=(m.info?.Title||'').trim();if(t.length>2&&!/untitled|unbenannt|microsoft|\.docx?$/i.test(t))title=t;author=(m.info?.Author||'').trim()}catch(e){}
       const cover=await renderCover(pdf);
@@ -421,7 +424,7 @@ async function openBook(id){
   bookEl.replaceChildren();$('#load').style.display='';$('#rtitle').textContent=b.title;
   reader.classList.add('on');document.body.style.overflow='hidden';
   applyTheme();$('#spreadBtn').setAttribute('aria-pressed',R.spreadPref);$('#trimBtn').setAttribute('aria-pressed',R.trim);$('#fitBtn').setAttribute('aria-pressed',R.fit==='width');$('#marks').classList.remove('on');
-  try{if(R.pdf)R.pdf.destroy();R.pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+  try{if(R.pdf)R.pdf.destroy();R.pdf=await pdfjsLib.getDocument(docOpts(buf)).promise;
     const v=(await R.pdf.getPage(Math.min(2,R.pdf.numPages))).getViewport({scale:1});R.full=v.height/v.width;R.crop=await findCrop(R.pdf,v)}
   catch(e){toast('Buch konnte nicht geöffnet werden');closeReader();return}
   R.b=b;R.page=Math.min(Math.max(1,b.page||1),R.pdf.numPages);$('#slider').max=R.pdf.numPages;
